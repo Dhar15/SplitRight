@@ -13,6 +13,7 @@ import {
   Modal
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { auth } from '../services/firebase';
 
 import splitStore from '../store/SplitStore';
 
@@ -34,6 +35,21 @@ const GroupSetupScreen = () => {
   // Load existing groups on component mount
   useEffect(() => {
     loadExistingGroups();
+  }, []);
+
+  // Pre-add the logged-in user as the first member of every new group
+  useEffect(() => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      console.warn('GroupSetup: no authenticated user, skipping default member');
+      return;
+    }
+    const self = {
+      id: currentUser.uid,
+      name: currentUser.displayName?.trim() || 'Me',
+    };
+    console.log('GroupSetup: adding current user as default member:', self);
+    setMembers(prev => (prev.length === 0 ? [self] : prev));
   }, []);
 
   // Filter groups based on input
@@ -95,7 +111,7 @@ const GroupSetupScreen = () => {
 
   const handleContinue = async () => {
     if (members.length < 2) {
-      Alert.alert('Error', 'Please add at least 2 members');
+      Alert.alert('Error', 'Please add at least one other member');
       return;
     }
 
