@@ -35,6 +35,7 @@ export default function App() {
   useEffect(() => {
     // Listen for authentication state changes
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      console.log('🔐 Auth state changed:', user ? `signed in (${user.uid})` : 'signed out');
       setUser(user);
       setIsLoading(false);
     });

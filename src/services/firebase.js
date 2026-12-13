@@ -1,6 +1,7 @@
 // src/services/firebase.js
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeAuth, getAuth, getReactNativePersistence } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { 
   getFirestore, 
   enableNetwork, 
@@ -24,7 +25,17 @@ const firebaseConfig = {
 
 console.log('Initializing Firebase...');
 const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+let auth;
+try {
+  auth = initializeAuth(app, {
+    persistence: getReactNativePersistence(AsyncStorage),
+  });
+  console.log('✅ Firebase Auth initialized with AsyncStorage persistence');
+} catch (error) {
+  // initializeAuth throws if already initialized (e.g. Fast Refresh)
+  console.log('ℹ️ Auth already initialized, reusing instance:', error.code);
+  auth = getAuth(app);
+}
 const db = getFirestore(app);
 
 // Enable offline persistence and configure Firestore
