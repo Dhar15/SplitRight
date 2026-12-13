@@ -544,7 +544,7 @@ export class SplittingService {
   generateSummary(splitResult, groupData, billData) {
     return {
       groupName: groupData.name,
-      billDate: billData.date,
+      billDate: billData.date || billData.createdAt,
       totalAmount: billData.grandTotal,
       subtotal: billData.subtotal,
       members: groupData.members,

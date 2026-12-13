@@ -1,11 +1,78 @@
 // components/SettlementScreen.js
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Share, ScrollView, Modal, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Share, ScrollView, Modal, Linking, Platform } from 'react-native';
+import * as Print from 'expo-print';
+import * as FileSystem from 'expo-file-system';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { splittingService } from '../services/SplittingService';
 
-import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import QRCode from 'react-native-qrcode-svg';
 import * as Sharing from 'expo-sharing';
+
+const PDF_DIR_KEY = 'splitright_pdf_dir_uri';
+
+const formatBillDate = (dateValue) => {
+  if (!dateValue) return '-';
+  const d = new Date(dateValue);
+  return isNaN(d.getTime())
+    ? '-'
+    : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+// Per-member numbers already computed by SplittingService
+const getMemberBreakdown = (summary, memberId) => ({
+  items: summary.contributions?.baseCosts?.[memberId] || 0,
+  discount: summary.contributions?.discounts?.[memberId] || 0,
+  tax: summary.contributions?.taxes?.[memberId] || 0,
+  tipService: summary.contributions?.tipsAndService?.[memberId] || 0,
+  total: summary.memberTotals?.[memberId] || 0,
+  paid: summary.memberPayments?.[memberId] || 0,
+});
+
+const pickPdfFolder = async () => {
+  const { StorageAccessFramework } = FileSystem;
+  const initial = StorageAccessFramework.getUriForDirectoryInRoot('Download');
+  const perm = await StorageAccessFramework.requestDirectoryPermissionsAsync(initial);
+  if (!perm.granted) {
+    console.log('pickPdfFolder: user cancelled folder selection');
+    return null;
+  }
+  await AsyncStorage.setItem(PDF_DIR_KEY, perm.directoryUri);
+  console.log('pickPdfFolder: folder remembered:', perm.directoryUri);
+  return perm.directoryUri;
+};
+
+const savePdfToDevice = async (sourceUri, baseName) => {
+  if (Platform.OS !== 'android') return null;
+  const { StorageAccessFramework } = FileSystem;
+  try {
+    const base64 = await FileSystem.readAsStringAsync(sourceUri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    let dirUri = await AsyncStorage.getItem(PDF_DIR_KEY);
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (!dirUri) dirUri = await pickPdfFolder();
+      if (!dirUri) return null; // user cancelled
+      try {
+        const fileUri = await StorageAccessFramework.createFileAsync(dirUri, baseName, 'application/pdf');
+        await FileSystem.writeAsStringAsync(fileUri, base64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        console.log('savePdfToDevice: PDF written to', fileUri);
+        return fileUri;
+      } catch (err) {
+        console.warn(`savePdfToDevice: write failed (attempt ${attempt}), forgetting folder:`, err.message);
+        await AsyncStorage.removeItem(PDF_DIR_KEY);
+        dirUri = null; // permission may have been revoked, ask again
+      }
+    }
+    return null;
+  } catch (error) {
+    console.error('savePdfToDevice: failed:', error);
+    return null;
+  }
+};
 
 const SettlementScreen = ({ splitResult, groupData, billData, historyId, paymentData, onComplete }) => {
   const [generatingPDF, setGeneratingPDF] = useState(false);
@@ -79,13 +146,16 @@ const SettlementScreen = ({ splitResult, groupData, billData, historyId, payment
     try {
       const summary = generateSummary();
       let shareText = `💰 ${summary.groupName} - Bill Split\n\n`;
-      shareText += `📅 Date: ${summary.billDate}\n`;
+      shareText += `📅 Date: ${formatBillDate(summary.billDate)}\n`;
       shareText += `💵 Total: ₹${summary.totalAmount.toFixed(2)}\n\n`;
       
       shareText += `👥 Individual Amounts:\n`;
       summary.members.forEach(member => {
-        const amount = summary.memberTotals[member.id] || 0;
-        shareText += `• ${member.name}: ₹${amount.toFixed(2)}\n`;
+        const b = getMemberBreakdown(summary, member.id);
+        shareText += `• ${member.name}: ₹${b.total.toFixed(2)}\n`;
+        shareText += `   Items ₹${b.items.toFixed(2)} − Discount ₹${b.discount.toFixed(2)} + Tax ₹${b.tax.toFixed(2)}`;
+        if (b.tipService > 0) shareText += ` + Tip/Service ₹${b.tipService.toFixed(2)}`;
+        shareText += `\n`;
       });
 
       if (summary.settlements.length > 0) {
@@ -161,7 +231,8 @@ const SettlementScreen = ({ splitResult, groupData, billData, historyId, payment
             }
             .members-table th,
             .members-table td {
-                padding: 12px;
+                padding: 8px 6px; 
+                font-size: 12px;
                 text-align: left;
                 border-bottom: 1px solid #ddd;
             }
@@ -215,30 +286,34 @@ const SettlementScreen = ({ splitResult, groupData, billData, historyId, payment
         <div class="summary-section">
             <h2>📊 Split Summary</h2>
             <p><strong>Group:</strong> ${summary.groupName}</p>
-            <p><strong>Date:</strong> ${summary.billDate}</p>
+            <p><strong>Date:</strong> ${formatBillDate(summary.billDate)}</p>
             <div class="amount">Total Amount: ₹${summary.totalAmount.toFixed(2)}</div>
         </div>
         
         <div class="summary-section">
             <h2>👥 Individual Breakdown</h2>
             <table class="members-table">
-                <thead>
-                    <tr>
-                        <th>Member</th>
-                        <th>Amount Owed</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${summary.members.map(member => {
-                        const amount = summary.memberTotals[member.id] || 0;
-                        return `
-                            <tr>
-                                <td>${member.name}</td>
-                                <td>₹${amount.toFixed(2)}</td>
-                            </tr>
-                        `;
-                    }).join('')}
-                </tbody>
+              <thead>
+                  <tr>
+                      <th>Member</th><th>Items</th><th>Discount</th>
+                      <th>Tax</th><th>Tip/Svc</th><th>Share</th><th>Paid</th>
+                  </tr>
+              </thead>
+              <tbody>
+                  ${summary.members.map(member => {
+                      const b = getMemberBreakdown(summary, member.id);
+                      return `
+                          <tr>
+                              <td>${member.name}</td>
+                              <td>₹${b.items.toFixed(2)}</td>
+                              <td>-₹${b.discount.toFixed(2)}</td>
+                              <td>₹${b.tax.toFixed(2)}</td>
+                              <td>₹${b.tipService.toFixed(2)}</td>
+                              <td><strong>₹${b.total.toFixed(2)}</strong></td>
+                              <td>₹${b.paid.toFixed(2)}</td>
+                          </tr>`;
+                  }).join('')}
+              </tbody>
             </table>
         </div>
         
@@ -292,37 +367,33 @@ const SettlementScreen = ({ splitResult, groupData, billData, historyId, payment
     setGeneratingPDF(true);
     try {
       const summary = generateSummary();
-      const htmlContent = generateHTMLForPDF(summary);
+      const html = generateHTMLForPDF(summary);
+      const baseName = `${summary.groupName.replace(/[^a-z0-9]/gi, '_')}_split_summary`;
 
-      console.log(summary,htmlContent)
-      
-      const options = {
-        html: htmlContent,
-        fileName: `${summary.groupName.replace(/[^a-z0-9]/gi, '_')}_split_summary`,
-        directory: 'Documents',
-        base64: false,
-        width: 612,
-        height: 792,
-        padding: 24,
-      };
+      console.log('SettlementScreen: generating PDF with expo-print');
+      const { uri } = await Print.printToFileAsync({ html, width: 612, height: 792 });
 
-      const pdf = await RNHTMLtoPDF.convert(options);
+      // Rename so shared files get a readable name instead of a random id
+      const namedUri = `${FileSystem.cacheDirectory}${baseName}.pdf`;
+      await FileSystem.deleteAsync(namedUri, { idempotent: true });
+      await FileSystem.moveAsync({ from: uri, to: namedUri });
+      console.log('SettlementScreen: PDF ready at', namedUri);
 
-      console.log('PDF generated:', pdf);
-      
+      const savedUri = await savePdfToDevice(namedUri, baseName);
+      console.log('SettlementScreen: saved to device folder:', savedUri);
+
       Alert.alert(
-        'PDF Generated!',
-        `PDF saved to: ${pdf.filePath}`,
+        savedUri ? 'PDF Saved' : 'PDF Ready',
+        savedUri
+          ? 'Saved to your chosen folder (for example Downloads/SplitRight).'
+          : 'It was not saved to a folder, but you can still share it.',
         [
           { text: 'OK' },
-          {
-            text: 'Share PDF',
-            onPress: () => sharePDF(pdf.filePath, summary.groupName)
-          }
+          { text: 'Share PDF', onPress: () => sharePDF(namedUri, summary.groupName) },
         ]
       );
     } catch (error) {
-      console.log('Error generating PDF:', error);
+      console.error('SettlementScreen: Error generating PDF:', error);
       Alert.alert('Error', 'Failed to generate PDF');
     } finally {
       setGeneratingPDF(false);
