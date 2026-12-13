@@ -254,7 +254,13 @@ const BillScannerScreen = () => {
         throw new Error('Google Vision response missing expected fields');
       }
 
-      const text = result.responses[0].fullTextAnnotation.text;
+      const response0 = result.responses[0];
+
+      if (!response0) {
+        throw new Error('Google Vision returned an empty response');
+      }
+
+      const text = response0.fullTextAnnotation?.text || '';
       console.log('OCR Text:', text);
 
       const parsed = response0.fullTextAnnotation?.pages?.length
