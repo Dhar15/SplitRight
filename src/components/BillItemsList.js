@@ -86,6 +86,7 @@ const BillItemsList = ({
   };
 
   const getBillTotal = () => {
+    if (billData?.grandTotal != null) return billData.grandTotal;
     const itemsTotal = items.reduce((total, item) => total + (item.amount || 0), 0);
     // Add any additional charges if they exist in your bill structure
     const tax = billData?.taxes || 0;
@@ -114,6 +115,14 @@ const BillItemsList = ({
     if (balance > 0) return `₹${balance.toFixed(2)} remaining`;
     if (balance < 0) return `₹${Math.abs(balance).toFixed(2)} overpaid`;
     return 'Fully paid ✓';
+  };
+
+  const openAddPaymentModal = () => {
+    const remaining = getPaymentBalance();
+    const prefill = remaining > 0 ? remaining.toFixed(2) : '';
+    console.log('BillItemsList: opening payment modal, prefilled amount:', prefill);
+    setNewPayment({ payerId: '', amount: prefill });
+    setShowBillPaymentModal(true);
   };
 
   return (
@@ -175,7 +184,7 @@ const BillItemsList = ({
         {/* Add Payment Button */}
         <TouchableOpacity
           style={styles.addPaymentButton}
-          onPress={() => setShowBillPaymentModal(true)}
+          onPress={openAddPaymentModal}
         >
           <Text style={styles.addPaymentButtonText}>➕ Add Payment</Text>
         </TouchableOpacity>
