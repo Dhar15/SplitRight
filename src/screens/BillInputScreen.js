@@ -309,7 +309,7 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
   return (
     <KeyboardAvoidingView 
       style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()}>
@@ -320,7 +320,12 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
         </Text>
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 40 }}
+        >
         {/* OCR Success Banner */}
         {isFromOCR && (
           <View style={styles.ocrBanner}>
@@ -458,20 +463,20 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
             <Text style={styles.totalValue}>₹{calculateGrandTotal().toFixed(2)}</Text>
           </View>
         </View>
-      </ScrollView>
 
-      <View style={styles.footer}>
-        <TouchableOpacity
-          style={[
-            styles.continueButton,
-            billItems.length === 0 && styles.disabledButton
-          ]}
-          onPress={handleContinue}
-          disabled={billItems.length === 0}
-        >
-          <Text style={styles.continueButtonText}>Continue to Group Setup</Text>
-        </TouchableOpacity>
-      </View>
+        <View style={styles.scrollFooter}>
+          <TouchableOpacity
+            style={[
+              styles.continueButton,
+              billItems.length === 0 && styles.disabledButton
+            ]}
+            onPress={handleContinue}
+            disabled={billItems.length === 0}
+          >
+            <Text style={styles.continueButtonText}>Continue to Group Setup</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>      
 
       {/* Edit Item Modal */}
       <Modal
@@ -585,6 +590,10 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#333',
     marginBottom: 16,
+  },
+  scrollFooter: {
+    marginTop: 8,
+    marginBottom: 24,
   },
   // OCR-specific styles
   ocrBanner: {
