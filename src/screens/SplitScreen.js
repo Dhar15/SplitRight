@@ -315,7 +315,7 @@ const SplitScreen = ({ route, navigation }) => {
             billData={billData}
             historyId={historyId}
             billPayments={billPayments}
-            onComplete={() => navigation.navigate('Home')}
+            onComplete={() => navigation.reset({ index: 0, routes: [{ name: 'Home' }] })}
           />
         );
       
@@ -406,8 +406,19 @@ const SplitScreen = ({ route, navigation }) => {
         console.log('SplitScreen: Calling completeSplitSession with historyId:', historyId, 'and finalData:', finalDataToSave);
         await splitStore.completeSplitSession(historyId, finalDataToSave);
         console.log('SplitScreen: completeSplitSession call finished.');
-        Alert.alert('Split Completed', 'The split session has been marked as completed.');
-        navigation.navigate('History'); // Navigate back to history to see updated status
+        console.log('SplitScreen: split completed, resetting stack to Home > History');
+        Alert.alert(
+          'Split Completed',
+          'The split session has been marked as completed.',
+          [{
+            text: 'OK',
+            onPress: () => navigation.reset({
+              index: 1,
+              routes: [{ name: 'Home' }, { name: 'History' }],
+            }),
+          }],
+          { cancelable: false }
+        );
       } else {
         Alert.alert('Error', 'Cannot complete split: no history ID found.');
       }
@@ -602,8 +613,8 @@ const styles = StyleSheet.create({
   },
   progressLine: {
     position: 'absolute',
-    top: 15,
-    left: '100%',
+    top: 14,
+    left: '50%',
     width: '100%',
     height: 2,
     backgroundColor: '#ddd',
