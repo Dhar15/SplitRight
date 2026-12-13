@@ -21,6 +21,189 @@ import Constants from 'expo-constants';
 
 const apiKey = Constants.expoConfig.extra.EXPO_PUBLIC_GOOGLE_API_KEY;
 
+// ---------- Receipt parsing helpers ----------
+const toAmount = (token) => {
+  const t = token.replace(/^(?:₹|rs\.?|inr)/i, '').replace(/,/g, '');
+  return /^-?\d+\.\d{2}$/.test(t) ? parseFloat(t) : null;
+};
+
+const extractWords = (fullTextAnnotation) => {
+  const words = [];
+  (fullTextAnnotation?.pages || []).forEach(page =>
+    (page.blocks || []).forEach(block =>
+      (block.paragraphs || []).forEach(par =>
+        (par.words || []).forEach(w => {
+          const text = (w.symbols || []).map(s => s.text).join('');
+          // Vision omits x or y when they are 0
+          const v = (w.boundingBox?.vertices || []).map(p => ({ x: p.x || 0, y: p.y || 0 }));
+          if (text && v.length === 4) words.push({ text, v });
+        })
+      )
+    )
+  );
+  return words;
+};
+
+const buildRows = (words) => {
+  if (!words.length) return [];
+
+  // Text direction (circular mean) so sideways/rotated photos still work
+  let sx = 0, sy = 0;
+  words.forEach(w => {
+    const a = Math.atan2(w.v[1].y - w.v[0].y, w.v[1].x - w.v[0].x);
+    sx += Math.cos(a);
+    sy += Math.sin(a);
+  });
+  const angle = Math.atan2(sy, sx);
+  const cos = Math.cos(-angle), sin = Math.sin(-angle);
+  console.log('[OCR] estimated text angle (deg):', (angle * 180 / Math.PI).toFixed(1));
+
+  words.forEach(w => {
+    const cx = w.v.reduce((s, p) => s + p.x, 0) / 4;
+    const cy = w.v.reduce((s, p) => s + p.y, 0) / 4;
+    w.x = cx * cos - cy * sin;
+    w.y = cx * sin + cy * cos;
+    w.h = Math.hypot(w.v[3].x - w.v[0].x, w.v[3].y - w.v[0].y);
+  });
+
+  const heights = words.map(w => w.h).sort((a, b) => a - b);
+  const tol = Math.max(4, heights[Math.floor(heights.length / 2)] * 0.6);
+
+  const rows = [];
+  [...words].sort((a, b) => a.y - b.y).forEach(w => {
+    const row = rows[rows.length - 1];
+    if (row && Math.abs(w.y - row.y) <= tol) {
+      row.words.push(w);
+      row.y = row.words.reduce((s, x) => s + x.y, 0) / row.words.length;
+    } else {
+      rows.push({ y: w.y, words: [w] });
+    }
+  });
+
+  return rows.map(r => {
+    r.words.sort((a, b) => a.x - b.x);
+    const tokens = r.words.map(w => w.text);
+    return { tokens, text: tokens.join(' ') };
+  });
+};
+
+const RX = {
+  itemHeader: /\b(item|items|description|particulars)\b/i,
+  colHeader: /\b(qty|quantity|rate|price|amt|amount)\b/i,
+  subtotal: /sub\s*-?\s*total|total\s*qty|total\s*quantity/i,
+  roundOff: /round\s*-?\s*off/i,
+  grandTotal: /grand\s*total|net\s*(payable|amount|total)|amount\s*(payable|due)|total\s*payable|bill\s*amount|total\s*amount/i,
+  totalTax: /total\s*(tax|gst)/i,
+  tax: /\b(cgst|sgst|igst|utgst|gst|vat|cess|tax)\b/i,
+  service: /\b(service|srv|svc)\b/i,
+  discount: /\b(discount|coupon|promo|saving)/i,
+  tip: /\b(tip|gratuity)\b/i,
+};
+
+const parseRows = (rows, startState) => {
+  const out = {
+    items: [], taxParts: 0, totalTax: null, service: 0, discount: 0,
+    tips: 0, roundOff: 0, printedSubtotal: null, printedGrand: null,
+  };
+  let state = startState; // 'header' -> 'items' -> 'summary'
+  let pending = '';       // a name line with no amount (wrapped item names)
+
+  rows.forEach(({ tokens, text }) => {
+    if (state === 'header') {
+      if (RX.itemHeader.test(text) && RX.colHeader.test(text)) {
+        state = 'items';
+        console.log('[OCR] items section starts at:', text);
+      }
+      return;
+    }
+
+    const lastIdx = tokens.map(t => toAmount(t) !== null).lastIndexOf(true);
+    let amount = lastIdx >= 0 ? toAmount(tokens[lastIdx]) : null;
+    if (amount !== null && lastIdx > 0 && /^[-−–]$/.test(tokens[lastIdx - 1])) {
+      amount = -Math.abs(amount); // "- 0.25" read as two tokens
+    }
+
+    if (RX.subtotal.test(text)) {
+      if (amount !== null) out.printedSubtotal = amount;
+      state = 'summary';
+      pending = '';
+      console.log('[OCR] subtotal row:', text);
+      return;
+    }
+    if (amount === null) {
+      if (state === 'items') pending = text; // maybe first line of a wrapped name
+      return;
+    }
+
+    if (RX.roundOff.test(text)) { out.roundOff += amount; return; }
+    if (RX.grandTotal.test(text)) { out.printedGrand = amount; state = 'summary'; return; }
+    if (RX.totalTax.test(text)) { out.totalTax = amount; return; }
+    if (RX.tax.test(text)) { out.taxParts += amount; return; }
+    if (RX.service.test(text)) { out.service += amount; return; }
+    if (RX.discount.test(text)) { out.discount += Math.abs(amount); return; }
+    if (RX.tip.test(text)) { out.tips += amount; return; }
+    if (/^\s*total\b/i.test(text)) { if (out.printedGrand === null) out.printedGrand = amount; return; }
+
+    if (state !== 'items') return;
+
+    // Item row: [name...] [qty] [rate?] amount
+    const rest = tokens.slice(0, lastIdx);
+    while (rest.length && toAmount(rest[rest.length - 1]) !== null) rest.pop(); // drop rate column
+    let qty = 1;
+    if (rest.length && /^\d{1,3}$/.test(rest[rest.length - 1]) && (rest.length > 1 || pending)) {
+      qty = parseInt(rest.pop(), 10);
+    }
+    let name = rest.join(' ').replace(/^\d+[.)]\s*/, '').trim();
+    if (pending) name = `${pending} ${name}`.trim();
+    pending = '';
+
+    if (!name) { console.log('[OCR] skipped nameless row:', text); return; }
+    console.log(`[OCR] item: "${name}" qty=${qty} amount=${amount}`);
+    out.items.push({ name: qty > 1 ? `${name} ×${qty}` : name, amount, quantity: qty });
+  });
+
+  return out;
+};
+
+const parseReceiptFromWords = (fullTextAnnotation) => {
+  const rows = buildRows(extractWords(fullTextAnnotation));
+  rows.forEach((r, i) => console.log(`[OCR] row ${i}: ${r.text}`));
+
+  let res = parseRows(rows, 'header');
+  if (res.items.length === 0) {
+    console.log('[OCR] no items header found, retrying without section detection');
+    res = parseRows(rows, 'items');
+  }
+
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const subtotal = r2(res.items.reduce((s, i) => s + i.amount, 0));
+  let taxes = res.totalTax ?? res.taxParts;   // printed "Total Tax" beats CGST+SGST rounding
+  let discounts = res.discount;
+  if (res.roundOff < 0) discounts += -res.roundOff; else taxes += res.roundOff;
+  const serviceCharges = res.service + res.tips;
+  const grandTotal = r2(subtotal + taxes + serviceCharges - discounts);
+
+  const warnings = [];
+  if (res.printedSubtotal !== null && Math.abs(res.printedSubtotal - subtotal) > 0.5) {
+    warnings.push(`Items add up to ₹${subtotal.toFixed(2)} but the bill's subtotal is ₹${res.printedSubtotal.toFixed(2)}. Some items may be missing or wrong.`);
+  }
+  if (res.printedGrand !== null && Math.abs(res.printedGrand - grandTotal) > 0.5) {
+    warnings.push(`Calculated total ₹${grandTotal.toFixed(2)} differs from the printed total ₹${res.printedGrand.toFixed(2)}. Please review.`);
+  }
+  console.log('[OCR] parse summary:', { subtotal, taxes, serviceCharges, discounts, grandTotal, warnings });
+
+  return {
+    items: res.items,
+    subtotal,
+    taxes: r2(taxes),
+    serviceCharges: r2(serviceCharges),
+    discounts: r2(discounts),
+    tips: 0,
+    grandTotal,
+    meta: { printedSubtotal: res.printedSubtotal, printedGrandTotal: res.printedGrand, warnings },
+  };
+};
+
 const BillScannerScreen = () => {
   const navigation = useNavigation();
   const [permission, requestPermission] = useCameraPermissions();
@@ -74,7 +257,9 @@ const BillScannerScreen = () => {
       const text = result.responses[0].fullTextAnnotation.text;
       console.log('OCR Text:', text);
 
-      const parsed = parseReceiptText(text);
+      const parsed = response0.fullTextAnnotation?.pages?.length
+        ? parseReceiptFromWords(response0.fullTextAnnotation)
+        : parseReceiptText(text);
       return parsed;
     } catch (error) {
       console.error('OCR error:', error);

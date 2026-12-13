@@ -34,6 +34,7 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
   const [isEditingOCRItem, setIsEditingOCRItem] = useState({});
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [ocrWarnings, setOcrWarnings] = useState([]);
 
   // Available categories for dropdown
   const availableCategories = [
@@ -77,6 +78,7 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
     setTaxes(ocrResults.taxes?.toString() || '');
     setServiceCharges(ocrResults.serviceCharges?.toString() || '');
     setDiscountAmountInput(ocrResults.discounts?.toString() || '');
+    setOcrWarnings(ocrResults.meta?.warnings || []);
   }
 
   const addItem = () => {
@@ -336,6 +338,14 @@ const { ocrResults, scannedImage: routedImage } = route.params || {};
                 AI has detected {billItems.length} items. Please review and edit if needed.
               </Text>
             </View>
+          </View>
+        )}
+
+        {ocrWarnings.length > 0 && (
+          <View style={styles.ocrWarning}>
+            {ocrWarnings.map((w, i) => (
+              <Text key={i} style={styles.ocrWarningText}>⚠️ {w}</Text>
+            ))}
           </View>
         )}
 
@@ -1014,6 +1024,19 @@ const styles = StyleSheet.create({
     color: 'white',
     fontWeight: 'bold',
     fontSize: 16,
+  },
+  ocrWarning: { 
+    backgroundColor: '#FFF3CD', 
+    borderColor: '#FFEAA7', 
+    borderWidth: 1, 
+    borderRadius: 12, 
+    padding: 12, 
+    marginBottom: 16 
+  },
+  ocrWarningText: { 
+    color: '#856404', 
+    fontSize: 14, 
+    marginBottom: 4 
   },
 });
 
