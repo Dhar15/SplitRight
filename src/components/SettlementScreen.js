@@ -5,6 +5,7 @@ import { splittingService } from '../services/SplittingService';
 
 import RNHTMLtoPDF from 'react-native-html-to-pdf';
 import QRCode from 'react-native-qrcode-svg';
+import * as Sharing from 'expo-sharing';
 
 const SettlementScreen = ({ splitResult, groupData, billData, historyId, paymentData, onComplete }) => {
   const [generatingPDF, setGeneratingPDF] = useState(false);
@@ -263,6 +264,28 @@ const SettlementScreen = ({ splitResult, groupData, billData, historyId, payment
     </body>
     </html>
     `;
+  };
+
+  const sharePDF = async (filePath, groupName) => {
+    try {
+      const uri = filePath.startsWith('file://') ? filePath : `file://${filePath}`;
+      console.log('SettlementScreen: sharing PDF, uri:', uri);
+
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        Alert.alert('Sharing unavailable', 'Sharing is not available on this device.');
+        return;
+      }
+
+      await Sharing.shareAsync(uri, {
+        mimeType: 'application/pdf',
+        dialogTitle: `${groupName} - Split Summary`,
+        UTI: 'com.adobe.pdf',
+      });
+    } catch (error) {
+      console.error('SettlementScreen: sharePDF failed:', error);
+      Alert.alert('Error', 'Could not share the PDF.');
+    }
   };
 
   const handleGeneratePDF = async () => {
