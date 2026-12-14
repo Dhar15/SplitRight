@@ -4,7 +4,7 @@ export default {
   expo: {
     name: "SplitRight",
     slug: "splitright",
-    version: "1.0.0",
+    version: "1.1.0",
     owner: "kingofthefall15",
     scheme: "splitright", 
     orientation: "portrait",
@@ -25,7 +25,7 @@ export default {
         foregroundImage: "./assets/logo-foreground.png", 
         backgroundColor: "#FFFFFF"
       },
-      versionCode: 1,
+      versionCode: 2,
       compileSdkVersion: 35,
       targetSdkVersion: 34,
       buildToolsVersion: "35.0.0",
